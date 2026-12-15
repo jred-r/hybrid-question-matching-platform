@@ -20,4 +20,8 @@
     <ProjectReference Include="..\HQMP.Application\HQMP.Application.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="Sql\schema-azure.sql" />
+  </ItemGroup>
+
 </Project>

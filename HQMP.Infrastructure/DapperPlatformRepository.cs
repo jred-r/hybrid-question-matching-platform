@@ -3,6 +3,7 @@ using Dapper;
 using HQMP.Application;
 using HQMP.Domain;
 using Microsoft.Data.Sqlite;
+using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
 
 namespace HQMP.Infrastructure;
@@ -33,6 +34,8 @@ public sealed class NullableDateTimeOffsetSqlTypeHandler : SqlMapper.TypeHandler
 
 public sealed class DapperPlatformRepository(IConfiguration configuration) : IPlatformRepository
 {
+    private bool IsAzureSql => !string.IsNullOrWhiteSpace(configuration["Database:AzureSqlConnection"]);
+
     static DapperPlatformRepository()
     {
         SqlMapper.AddTypeHandler(new GuidSqlTypeHandler());
@@ -40,36 +43,35 @@ public sealed class DapperPlatformRepository(IConfiguration configuration) : IPl
         SqlMapper.AddTypeHandler(new DateTimeOffsetSqlTypeHandler());
         SqlMapper.AddTypeHandler(new NullableDateTimeOffsetSqlTypeHandler());
     }
-    private readonly string _connectionString =
-        configuration["Database:AzureSqlConnection"] is { Length: > 0 } azure
-            ? azure
-            : configuration.GetConnectionString("Default") ?? "Data Source=hqmp.db";
-
     private IDbConnection OpenConnection()
     {
-        if (_connectionString.StartsWith("Data Source=", StringComparison.OrdinalIgnoreCase))
-            return new SqliteConnection(_connectionString);
-        return new Microsoft.Data.SqlClient.SqlConnection(_connectionString);
+        var azureConnectionString = configuration["Database:AzureSqlConnection"];
+        if (string.IsNullOrWhiteSpace(azureConnectionString))
+            return new SqliteConnection(configuration.GetConnectionString("Default") ?? "Data Source=hqmp.db");
+
+        var builder = new SqlConnectionStringBuilder(azureConnectionString);
+        if (!string.IsNullOrWhiteSpace(builder.Password) || !string.IsNullOrWhiteSpace(builder.UserID))
+            throw new InvalidOperationException("Azure SQL credentials are not supported. Use managed identity and provide only server/database settings.");
+        builder.Authentication = SqlAuthenticationMethod.ActiveDirectoryManagedIdentity;
+        builder.Encrypt = true;
+        builder.TrustServerCertificate = false;
+        builder.UserID = string.Empty;
+        if (!string.IsNullOrWhiteSpace(configuration["Azure:ManagedIdentityClientId"]))
+            builder.UserID = configuration["Azure:ManagedIdentityClientId"];
+        return new SqlConnection(builder.ConnectionString);
     }
 
     public async Task EnsureSchemaAsync(CancellationToken cancellationToken)
     {
         using var connection = OpenConnection();
         connection.Open();
-        if (connection is Microsoft.Data.SqlClient.SqlConnection)
+        if (connection is SqlConnection)
         {
-            const string azureSql = """
-            IF OBJECT_ID(N'dbo.Questions', N'U') IS NULL CREATE TABLE dbo.Questions(Id nvarchar(36) PRIMARY KEY, Text nvarchar(4000) NOT NULL, NormalizedText nvarchar(4000) NOT NULL, Category nvarchar(500) NULL, Source nvarchar(100) NOT NULL, CreatedAt datetimeoffset NOT NULL);
-            IF OBJECT_ID(N'dbo.MatchingJobs', N'U') IS NULL CREATE TABLE dbo.MatchingJobs(Id nvarchar(36) PRIMARY KEY, FileName nvarchar(500) NOT NULL, BlobPath nvarchar(1000) NOT NULL, Status nvarchar(100) NOT NULL, CorrelationId nvarchar(100) NOT NULL, CreatedAt datetimeoffset NOT NULL, CompletedAt datetimeoffset NULL);
-            IF OBJECT_ID(N'dbo.MatchResults', N'U') IS NULL CREATE TABLE dbo.MatchResults(Id nvarchar(36) PRIMARY KEY, JobId nvarchar(36) NOT NULL, ExtractedQuestion nvarchar(4000) NOT NULL, RepositoryQuestionId nvarchar(36) NULL, FinalScore float NOT NULL, Confidence nvarchar(100) NOT NULL, Explanation nvarchar(4000) NOT NULL, StrategyScoresJson nvarchar(max) NOT NULL, DecisionRecordJson nvarchar(max) NOT NULL, CreatedAt datetimeoffset NOT NULL);
-            IF OBJECT_ID(N'dbo.ReviewQueue', N'U') IS NULL CREATE TABLE dbo.ReviewQueue(Id nvarchar(36) PRIMARY KEY, MatchResultId nvarchar(36) NOT NULL, Status nvarchar(100) NOT NULL, ReviewerId nvarchar(500) NULL, Notes nvarchar(4000) NULL, CreatedAt datetimeoffset NOT NULL);
-            IF OBJECT_ID(N'dbo.EvaluationRuns', N'U') IS NULL CREATE TABLE dbo.EvaluationRuns(Id nvarchar(36) PRIMARY KEY, Name nvarchar(500) NOT NULL, DatasetVersion nvarchar(100) NOT NULL, Precision float NOT NULL, Recall float NOT NULL, F1 float NOT NULL, Top1Accuracy float NOT NULL, MeanReciprocalRank float NOT NULL, CreatedAt datetimeoffset NOT NULL);
-            IF OBJECT_ID(N'dbo.Experiments', N'U') IS NULL CREATE TABLE dbo.Experiments(Id nvarchar(36) PRIMARY KEY, Name nvarchar(500) NOT NULL, WeightConfigurationJson nvarchar(max) NOT NULL, Status nvarchar(100) NOT NULL, F1 float NULL, Recall float NULL, Precision float NULL, CreatedAt datetimeoffset NOT NULL);
-            IF OBJECT_ID(N'dbo.ExperimentResults', N'U') IS NULL CREATE TABLE dbo.ExperimentResults(Id nvarchar(36) PRIMARY KEY, ExperimentId nvarchar(36) NOT NULL, DatasetVersion nvarchar(100) NOT NULL, MetricValue float NOT NULL, MetricName nvarchar(100) NOT NULL, CreatedAt datetimeoffset NOT NULL);
-            IF OBJECT_ID(N'dbo.PlatformSettings', N'U') IS NULL CREATE TABLE dbo.PlatformSettings(Id nvarchar(36) PRIMARY KEY, Key nvarchar(500) NOT NULL UNIQUE, Value nvarchar(max) NOT NULL, Version int NOT NULL, ChangedAt datetimeoffset NOT NULL, ChangedBy nvarchar(500) NULL);
-            IF OBJECT_ID(N'dbo.AuditLogs', N'U') IS NULL CREATE TABLE dbo.AuditLogs(Id nvarchar(36) PRIMARY KEY, Actor nvarchar(500) NOT NULL, Action nvarchar(500) NOT NULL, ResourceType nvarchar(500) NOT NULL, ResourceId nvarchar(500) NULL, DetailsJson nvarchar(max) NOT NULL, CorrelationId nvarchar(100) NOT NULL, CreatedAt datetimeoffset NOT NULL);
-            IF OBJECT_ID(N'dbo.DriftSnapshots', N'U') IS NULL CREATE TABLE dbo.DriftSnapshots(Id nvarchar(36) PRIMARY KEY, AverageConfidence float NOT NULL, ReviewRate float NOT NULL, OverrideRate float NOT NULL, AverageLatencyMs float NOT NULL, Status nvarchar(100) NOT NULL, CreatedAt datetimeoffset NOT NULL);
-            """;
+            await using var stream = typeof(DapperPlatformRepository).Assembly
+                .GetManifestResourceStream("HQMP.Infrastructure.Sql.schema-azure.sql")
+                ?? throw new InvalidOperationException("Azure SQL schema resource is missing.");
+            using var reader = new StreamReader(stream);
+            var azureSql = await reader.ReadToEndAsync(cancellationToken);
             await connection.ExecuteAsync(azureSql);
             return;
         }
@@ -92,7 +94,10 @@ public sealed class DapperPlatformRepository(IConfiguration configuration) : IPl
     public async Task<IReadOnlyList<Question>> GetQuestionsAsync(int page, int pageSize, CancellationToken ct)
     {
         using var connection = OpenConnection(); connection.Open();
-        var items = await connection.QueryAsync<Question>("SELECT * FROM Questions ORDER BY Text LIMIT @PageSize OFFSET @Offset", new { PageSize = pageSize, Offset = (page - 1) * pageSize });
+        var sql = IsAzureSql
+            ? "SELECT * FROM Questions ORDER BY Text OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY"
+            : "SELECT * FROM Questions ORDER BY Text LIMIT @PageSize OFFSET @Offset";
+        var items = await connection.QueryAsync<Question>(sql, new { PageSize = pageSize, Offset = (page - 1) * pageSize });
         return items.ToList();
     }
     public async Task<int> CountQuestionsAsync(CancellationToken ct) { using var c = OpenConnection(); c.Open(); return await c.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM Questions"); }
@@ -101,16 +106,20 @@ public sealed class DapperPlatformRepository(IConfiguration configuration) : IPl
     public async Task<IReadOnlyList<Question>> GetCandidateQuestionsAsync(string normalizedText, CancellationToken ct)
     {
         using var c = OpenConnection(); c.Open();
-        var exact = (await c.QueryAsync<Question>("SELECT * FROM Questions WHERE NormalizedText=@Text LIMIT 5", new { Text = normalizedText })).ToList();
+        var exactSql = IsAzureSql
+            ? "SELECT TOP (5) * FROM Questions WHERE NormalizedText=@Text"
+            : "SELECT * FROM Questions WHERE NormalizedText=@Text LIMIT 5";
+        var exact = (await c.QueryAsync<Question>(exactSql, new { Text = normalizedText })).ToList();
         if (exact.Count > 0) return exact;
-        var all = (await c.QueryAsync<Question>("SELECT * FROM Questions LIMIT 100")).ToList();
+        var allSql = IsAzureSql ? "SELECT TOP (100) * FROM Questions" : "SELECT * FROM Questions LIMIT 100";
+        var all = (await c.QueryAsync<Question>(allSql)).ToList();
         var words = normalizedText.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(5).ToArray();
         return all.Select(q => (q, Score: words.Count(w => q.NormalizedText.Contains(w, StringComparison.Ordinal))))
             .OrderByDescending(x => x.Score).Take(5).Select(x => x.q).ToList();
     }
     public async Task<MatchingJob> CreateJobAsync(MatchingJob job, CancellationToken ct) { using var c = OpenConnection(); c.Open(); await c.ExecuteAsync("INSERT INTO MatchingJobs(Id,FileName,BlobPath,Status,CorrelationId,CreatedAt,CompletedAt) VALUES(@Id,@FileName,@BlobPath,@Status,@CorrelationId,@CreatedAt,@CompletedAt)", job); return job; }
     public async Task<MatchingJob?> GetJobAsync(Guid id, CancellationToken ct) { using var c = OpenConnection(); c.Open(); return await c.QuerySingleOrDefaultAsync<MatchingJob>("SELECT * FROM MatchingJobs WHERE Id=@Id", new { Id = id.ToString() }); }
-    public async Task<IReadOnlyList<MatchingJob>> GetJobsAsync(CancellationToken ct) { using var c = OpenConnection(); c.Open(); return (await c.QueryAsync<MatchingJob>("SELECT * FROM MatchingJobs ORDER BY CreatedAt DESC LIMIT 50")).ToList(); }
+    public async Task<IReadOnlyList<MatchingJob>> GetJobsAsync(CancellationToken ct) { using var c = OpenConnection(); c.Open(); var sql = IsAzureSql ? "SELECT TOP (50) * FROM MatchingJobs ORDER BY CreatedAt DESC" : "SELECT * FROM MatchingJobs ORDER BY CreatedAt DESC LIMIT 50"; return (await c.QueryAsync<MatchingJob>(sql)).ToList(); }
     public async Task UpdateJobAsync(MatchingJob job, CancellationToken ct) { using var c = OpenConnection(); c.Open(); await c.ExecuteAsync("UPDATE MatchingJobs SET Status=@Status, CompletedAt=@CompletedAt, BlobPath=@BlobPath WHERE Id=@Id", job); }
     public async Task<MatchResult> CreateMatchResultAsync(MatchResult r, CancellationToken ct) { using var c = OpenConnection(); c.Open(); await c.ExecuteAsync("INSERT INTO MatchResults(Id,JobId,ExtractedQuestion,RepositoryQuestionId,FinalScore,Confidence,Explanation,StrategyScoresJson,DecisionRecordJson,CreatedAt) VALUES(@Id,@JobId,@ExtractedQuestion,@RepositoryQuestionId,@FinalScore,@Confidence,@Explanation,@StrategyScoresJson,@DecisionRecordJson,@CreatedAt)", r); return r; }
     public async Task<IReadOnlyList<MatchResult>> GetMatchResultsAsync(Guid jobId, CancellationToken ct) { using var c = OpenConnection(); c.Open(); return (await c.QueryAsync<MatchResult>("SELECT * FROM MatchResults WHERE JobId=@Id", new { Id = jobId.ToString() })).ToList(); }
@@ -119,19 +128,32 @@ public sealed class DapperPlatformRepository(IConfiguration configuration) : IPl
     public async Task<ReviewItem> CreateReviewAsync(ReviewItem item, CancellationToken ct) { using var c = OpenConnection(); c.Open(); await c.ExecuteAsync("INSERT INTO ReviewQueue(Id,MatchResultId,Status,ReviewerId,Notes,CreatedAt) VALUES(@Id,@MatchResultId,@Status,@ReviewerId,@Notes,@CreatedAt)", item); return item; }
     public async Task<ReviewItem?> GetReviewAsync(Guid id, CancellationToken ct) { using var c = OpenConnection(); c.Open(); return await c.QuerySingleOrDefaultAsync<ReviewItem>("SELECT * FROM ReviewQueue WHERE Id=@Id", new { Id = id.ToString() }); }
     public async Task UpdateReviewAsync(ReviewItem item, CancellationToken ct) { using var c = OpenConnection(); c.Open(); await c.ExecuteAsync("UPDATE ReviewQueue SET Status=@Status, ReviewerId=@ReviewerId, Notes=@Notes WHERE Id=@Id", item); }
-    public async Task<IReadOnlyList<EvaluationRun>> GetEvaluationsAsync(CancellationToken ct) { using var c = OpenConnection(); c.Open(); return (await c.QueryAsync<EvaluationRun>("SELECT * FROM EvaluationRuns ORDER BY CreatedAt DESC LIMIT 50")).ToList(); }
+    public async Task<IReadOnlyList<EvaluationRun>> GetEvaluationsAsync(CancellationToken ct) { using var c = OpenConnection(); c.Open(); var sql = IsAzureSql ? "SELECT TOP (50) * FROM EvaluationRuns ORDER BY CreatedAt DESC" : "SELECT * FROM EvaluationRuns ORDER BY CreatedAt DESC LIMIT 50"; return (await c.QueryAsync<EvaluationRun>(sql)).ToList(); }
     public async Task<EvaluationRun> CreateEvaluationAsync(EvaluationRun run, CancellationToken ct) { using var c = OpenConnection(); c.Open(); await c.ExecuteAsync("INSERT INTO EvaluationRuns(Id,Name,DatasetVersion,Precision,Recall,F1,Top1Accuracy,MeanReciprocalRank,CreatedAt) VALUES(@Id,@Name,@DatasetVersion,@Precision,@Recall,@F1,@Top1Accuracy,@MeanReciprocalRank,@CreatedAt)", run); return run; }
     public async Task<IReadOnlyList<Experiment>> GetExperimentsAsync(CancellationToken ct) { using var c = OpenConnection(); c.Open(); return (await c.QueryAsync<Experiment>("SELECT * FROM Experiments ORDER BY CreatedAt DESC")).ToList(); }
     public async Task<Experiment> CreateExperimentAsync(Experiment experiment, CancellationToken ct) { using var c = OpenConnection(); c.Open(); await c.ExecuteAsync("INSERT INTO Experiments(Id,Name,WeightConfigurationJson,Status,F1,Recall,Precision,CreatedAt) VALUES(@Id,@Name,@WeightConfigurationJson,@Status,@F1,@Recall,@Precision,@CreatedAt)", experiment); return experiment; }
     public async Task<Experiment?> GetExperimentAsync(Guid id, CancellationToken ct) { using var c = OpenConnection(); c.Open(); return await c.QuerySingleOrDefaultAsync<Experiment>("SELECT * FROM Experiments WHERE Id=@Id", new { Id = id.ToString() }); }
     public async Task UpdateExperimentAsync(Experiment experiment, CancellationToken ct) { using var c = OpenConnection(); c.Open(); await c.ExecuteAsync("UPDATE Experiments SET Status=@Status,F1=@F1,Recall=@Recall,Precision=@Precision WHERE Id=@Id", experiment); }
     public async Task AddExperimentResultsAsync(IEnumerable<ExperimentResult> results, CancellationToken ct) { using var c = OpenConnection(); c.Open(); await c.ExecuteAsync("INSERT INTO ExperimentResults(Id,ExperimentId,DatasetVersion,MetricValue,MetricName,CreatedAt) VALUES(@Id,@ExperimentId,@DatasetVersion,@MetricValue,@MetricName,@CreatedAt)", results); }
-    public async Task<IReadOnlyList<AuditLog>> GetAuditAsync(int limit, CancellationToken ct) { using var c = OpenConnection(); c.Open(); return (await c.QueryAsync<AuditLog>("SELECT * FROM AuditLogs ORDER BY CreatedAt DESC LIMIT @Limit", new { Limit = limit })).ToList(); }
+    public async Task<IReadOnlyList<AuditLog>> GetAuditAsync(int limit, CancellationToken ct) { using var c = OpenConnection(); c.Open(); var sql = IsAzureSql ? "SELECT TOP (@Limit) * FROM AuditLogs ORDER BY CreatedAt DESC" : "SELECT * FROM AuditLogs ORDER BY CreatedAt DESC LIMIT @Limit"; return (await c.QueryAsync<AuditLog>(sql, new { Limit = limit })).ToList(); }
     public async Task AddAuditAsync(AuditLog log, CancellationToken ct) { using var c = OpenConnection(); c.Open(); await c.ExecuteAsync("INSERT INTO AuditLogs(Id,Actor,Action,ResourceType,ResourceId,DetailsJson,CorrelationId,CreatedAt) VALUES(@Id,@Actor,@Action,@ResourceType,@ResourceId,@DetailsJson,@CorrelationId,@CreatedAt)", log); }
-    public async Task<IReadOnlyList<PlatformSetting>> GetSettingsAsync(CancellationToken ct) { using var c = OpenConnection(); c.Open(); return (await c.QueryAsync<PlatformSetting>("SELECT * FROM PlatformSettings ORDER BY Key")).ToList(); }
-    public async Task<PlatformSetting?> GetSettingAsync(string key, CancellationToken ct) { using var c = OpenConnection(); c.Open(); return await c.QuerySingleOrDefaultAsync<PlatformSetting>("SELECT * FROM PlatformSettings WHERE Key=@Key", new { Key = key }); }
-    public async Task SaveSettingAsync(PlatformSetting setting, CancellationToken ct) { using var c = OpenConnection(); c.Open(); await c.ExecuteAsync("INSERT INTO PlatformSettings(Id,Key,Value,Version,ChangedAt,ChangedBy) VALUES(@Id,@Key,@Value,@Version,@ChangedAt,@ChangedBy) ON CONFLICT(Key) DO UPDATE SET Value=excluded.Value,Version=excluded.Version,ChangedAt=excluded.ChangedAt,ChangedBy=excluded.ChangedBy", setting); }
-    public async Task<IReadOnlyList<DriftSnapshot>> GetDriftAsync(CancellationToken ct) { using var c = OpenConnection(); c.Open(); return (await c.QueryAsync<DriftSnapshot>("SELECT * FROM DriftSnapshots ORDER BY CreatedAt DESC LIMIT 100")).ToList(); }
+    public async Task<IReadOnlyList<PlatformSetting>> GetSettingsAsync(CancellationToken ct) { using var c = OpenConnection(); c.Open(); var sql = IsAzureSql ? "SELECT * FROM PlatformSettings ORDER BY [Key]" : "SELECT * FROM PlatformSettings ORDER BY Key"; return (await c.QueryAsync<PlatformSetting>(sql)).ToList(); }
+    public async Task<PlatformSetting?> GetSettingAsync(string key, CancellationToken ct) { using var c = OpenConnection(); c.Open(); var sql = IsAzureSql ? "SELECT * FROM PlatformSettings WHERE [Key]=@Key" : "SELECT * FROM PlatformSettings WHERE Key=@Key"; return await c.QuerySingleOrDefaultAsync<PlatformSetting>(sql, new { Key = key }); }
+    public async Task SaveSettingAsync(PlatformSetting setting, CancellationToken ct)
+    {
+        using var c = OpenConnection(); c.Open();
+        var sql = IsAzureSql
+            ? """
+              MERGE PlatformSettings AS target
+              USING (SELECT @Id AS Id, @Key AS [Key], @Value AS Value, @Version AS Version, @ChangedAt AS ChangedAt, @ChangedBy AS ChangedBy) AS source
+              ON target.[Key] = source.[Key]
+              WHEN MATCHED THEN UPDATE SET Value=source.Value, Version=source.Version, ChangedAt=source.ChangedAt, ChangedBy=source.ChangedBy
+              WHEN NOT MATCHED THEN INSERT(Id,[Key],Value,Version,ChangedAt,ChangedBy) VALUES(source.Id,source.[Key],source.Value,source.Version,source.ChangedAt,source.ChangedBy);
+              """
+            : "INSERT INTO PlatformSettings(Id,Key,Value,Version,ChangedAt,ChangedBy) VALUES(@Id,@Key,@Value,@Version,@ChangedAt,@ChangedBy) ON CONFLICT(Key) DO UPDATE SET Value=excluded.Value,Version=excluded.Version,ChangedAt=excluded.ChangedAt,ChangedBy=excluded.ChangedBy";
+        await c.ExecuteAsync(sql, setting);
+    }
+    public async Task<IReadOnlyList<DriftSnapshot>> GetDriftAsync(CancellationToken ct) { using var c = OpenConnection(); c.Open(); var sql = IsAzureSql ? "SELECT TOP (100) * FROM DriftSnapshots ORDER BY CreatedAt DESC" : "SELECT * FROM DriftSnapshots ORDER BY CreatedAt DESC LIMIT 100"; return (await c.QueryAsync<DriftSnapshot>(sql)).ToList(); }
     public async Task<PlatformAnalytics> GetAnalyticsAsync(CancellationToken ct)
     {
         using var c = OpenConnection(); c.Open();

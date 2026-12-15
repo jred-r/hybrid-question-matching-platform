@@ -1,4 +1,4 @@
-using Azure;
+using Azure.Core;
 using Azure.Storage.Blobs;
 using Azure.Storage.Queues;
 using HQMP.Application;
@@ -9,14 +9,15 @@ using System.Text.Json;
 
 namespace HQMP.Infrastructure;
 
-public sealed class AzureBlobStorageAdapter(IConfiguration configuration) : IBlobStorage
+public sealed class AzureBlobStorageAdapter(IConfiguration configuration, TokenCredential credential) : IBlobStorage
 {
     public async Task<string> UploadAsync(Stream content, string blobPath, string contentType, CancellationToken cancellationToken)
     {
-        var connection = configuration["Azure:StorageConnection"];
-        if (string.IsNullOrWhiteSpace(connection)) throw new InvalidOperationException("Azure:StorageConnection is not configured.");
+        var serviceUri = configuration["Azure:BlobServiceUri"];
+        if (!Uri.TryCreate(serviceUri, UriKind.Absolute, out var uri))
+            throw new InvalidOperationException("Azure:BlobServiceUri must be configured when Azure storage is enabled.");
         var containerName = configuration["Azure:BlobContainer"] ?? "hqmp";
-        var container = new BlobContainerClient(connection, containerName);
+        var container = new BlobServiceClient(uri, credential).GetBlobContainerClient(containerName);
         await container.CreateIfNotExistsAsync(cancellationToken: cancellationToken);
         await container.GetBlobClient(blobPath).UploadAsync(content, new BlobUploadOptions
         {
@@ -27,23 +28,25 @@ public sealed class AzureBlobStorageAdapter(IConfiguration configuration) : IBlo
 
     public async Task<Stream?> DownloadAsync(string blobPath, CancellationToken cancellationToken)
     {
-        var connection = configuration["Azure:StorageConnection"];
-        if (string.IsNullOrWhiteSpace(connection)) return null;
+        var serviceUri = configuration["Azure:BlobServiceUri"];
+        if (!Uri.TryCreate(serviceUri, UriKind.Absolute, out var uri))
+            throw new InvalidOperationException("Azure:BlobServiceUri must be configured when Azure storage is enabled.");
         var containerName = configuration["Azure:BlobContainer"] ?? "hqmp";
-        var container = new BlobContainerClient(connection, containerName);
+        var container = new BlobServiceClient(uri, credential).GetBlobContainerClient(containerName);
         var response = await container.GetBlobClient(blobPath).DownloadStreamingAsync(cancellationToken: cancellationToken);
         return response.Value.Content;
     }
 }
 
-public sealed class AzureProcessingQueueAdapter(IConfiguration configuration) : IProcessingQueue
+public sealed class AzureProcessingQueueAdapter(IConfiguration configuration, TokenCredential credential) : IProcessingQueue
 {
     public async Task PublishAsync(Guid jobId, string blobPath, string correlationId, CancellationToken cancellationToken)
     {
-        var connection = configuration["Azure:StorageConnection"];
-        if (string.IsNullOrWhiteSpace(connection)) throw new InvalidOperationException("Azure:StorageConnection is not configured.");
+        var serviceUri = configuration["Azure:QueueServiceUri"];
+        if (!Uri.TryCreate(serviceUri, UriKind.Absolute, out var uri))
+            throw new InvalidOperationException("Azure:QueueServiceUri must be configured when Azure storage is enabled.");
         var queueName = configuration["Azure:QueueName"] ?? "hqmp-processing";
-        var queue = new QueueClient(connection, queueName);
+        var queue = new QueueServiceClient(uri, credential).GetQueueClient(queueName);
         await queue.CreateIfNotExistsAsync(cancellationToken: cancellationToken);
         var payload = JsonSerializer.Serialize(new { JobId = jobId, BlobPath = blobPath, SubmittedAt = DateTimeOffset.UtcNow, CorrelationId = correlationId });
         await queue.SendMessageAsync(Convert.ToBase64String(Encoding.UTF8.GetBytes(payload)), cancellationToken);

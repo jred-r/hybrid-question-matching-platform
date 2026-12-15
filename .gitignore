@@ -11,3 +11,4 @@ dist/
 .env.*
 coverage/
 TestResults/
+HQMP.Functions/local.settings.json

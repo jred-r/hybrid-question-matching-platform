@@ -1,5 +1,8 @@
 using HQMP.Application;
+using HQMP.Api.Middleware;
 using HQMP.Infrastructure;
+using Azure.Core;
+using Azure.Identity;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Identity.Web;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -39,13 +42,23 @@ if (!string.IsNullOrWhiteSpace(tenantId) && !string.IsNullOrWhiteSpace(clientId)
 }
 else
 {
+    builder.Services.AddAuthentication("Unconfigured")
+        .AddScheme<Microsoft.AspNetCore.Authentication.AuthenticationSchemeOptions, UnconfiguredAuthenticationHandler>("Unconfigured", _ => { });
     builder.Services.AddAuthorization(options =>
     {
-        options.AddPolicy("Admin", policy => policy.RequireAssertion(_ => true));
+        options.AddPolicy("Admin", policy => policy.RequireAuthenticatedUser());
     });
 }
 
 builder.Services.AddScoped<IPlatformRepository, DapperPlatformRepository>();
+builder.Services.AddScoped<IPlatformInitializer, PlatformInitializer>();
+builder.Services.AddSingleton<TokenCredential>(_ =>
+{
+    var clientId = builder.Configuration["Azure:ManagedIdentityClientId"];
+    return string.IsNullOrWhiteSpace(clientId)
+        ? new DefaultAzureCredential()
+        : new DefaultAzureCredential(new DefaultAzureCredentialOptions { ManagedIdentityClientId = clientId });
+});
 builder.Services.AddScoped<IQuestionNormalizer, QuestionNormalizer>();
 builder.Services.AddScoped<ICandidateRetriever, SqliteCandidateRetriever>();
 builder.Services.AddScoped<ISemanticScoringProvider, LocalSemanticScoringProvider>();
@@ -54,7 +67,11 @@ builder.Services.AddScoped<IQuestionExtractor, PdfQuestionExtractor>();
 builder.Services.AddHttpClient<HttpPineconeRetriever>();
 builder.Services.AddScoped<IPineconeRetriever, HttpPineconeRetriever>();
 builder.Services.AddScoped<IJudgeProvider, MockJudgeProvider>();
-if (string.IsNullOrWhiteSpace(builder.Configuration["Azure:StorageConnection"]))
+var blobServiceUri = builder.Configuration["Azure:BlobServiceUri"];
+var queueServiceUri = builder.Configuration["Azure:QueueServiceUri"];
+if (string.IsNullOrWhiteSpace(blobServiceUri) != string.IsNullOrWhiteSpace(queueServiceUri))
+    throw new InvalidOperationException("Configure both Azure Blob and Queue service URIs, or neither.");
+if (string.IsNullOrWhiteSpace(blobServiceUri))
 {
     builder.Services.AddScoped<IBlobStorage, LocalBlobStorageAdapter>();
     builder.Services.AddScoped<IProcessingQueue, LocalProcessingQueueAdapter>();
@@ -102,20 +119,11 @@ app.MapControllers();
 
 using (var scope = app.Services.CreateScope())
 {
-    var repository = scope.ServiceProvider.GetRequiredService<IPlatformRepository>();
-    await repository.EnsureSchemaAsync(CancellationToken.None);
-    if (await repository.CountQuestionsAsync(CancellationToken.None) == 0)
-    {
-        foreach (var question in new[]
-        {
-            new HQMP.Domain.Question { Text = "What is the primary purpose of encryption?", NormalizedText = "what is the primary purpose of encryption", Category = "Security" },
-            new HQMP.Domain.Question { Text = "How do you identify a phishing email?", NormalizedText = "how do you identify a phishing email", Category = "Security Awareness" },
-            new HQMP.Domain.Question { Text = "Which Azure service provides managed relational database hosting?", NormalizedText = "which azure service provides managed relational database hosting", Category = "Cloud" },
-            new HQMP.Domain.Question { Text = "What is the difference between authentication and authorization?", NormalizedText = "what is the difference between authentication and authorization", Category = "Identity" },
-            new HQMP.Domain.Question { Text = "What should employees do before installing software?", NormalizedText = "what should employees do before installing software", Category = "Compliance" }
-        })
-            await repository.CreateQuestionAsync(question, CancellationToken.None);
-    }
+    var initializer = scope.ServiceProvider.GetRequiredService<IPlatformInitializer>();
+    var ensureSchema = builder.Configuration.GetValue("Database:InitializeSchema", app.Environment.IsDevelopment());
+    var seedDemoData = app.Environment.IsDevelopment() &&
+        builder.Configuration.GetValue("Database:SeedDemoData", true);
+    await initializer.InitializeAsync(ensureSchema, seedDemoData, CancellationToken.None);
 }
 
 app.Run();

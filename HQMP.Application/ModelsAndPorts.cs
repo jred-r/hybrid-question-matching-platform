@@ -94,3 +94,8 @@ public interface IPlatformRepository
 }
 
 public sealed record PlatformAnalytics(int Jobs, int Matches, int PendingReviews, double AverageConfidence);
+
+public interface IPlatformInitializer
+{
+    Task InitializeAsync(bool ensureSchema, bool seedDemoData, CancellationToken cancellationToken);
+}
