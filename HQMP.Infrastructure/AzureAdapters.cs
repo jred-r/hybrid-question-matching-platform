@@ -40,13 +40,14 @@ public sealed class AzureBlobStorageAdapter(IConfiguration configuration, TokenC
 
 public sealed class AzureProcessingQueueAdapter(IConfiguration configuration, TokenCredential credential) : IProcessingQueue
 {
+    private const string ProcessingQueueName = "hqmp-processing";
+
     public async Task PublishAsync(Guid jobId, string blobPath, string correlationId, CancellationToken cancellationToken)
     {
         var serviceUri = configuration["Azure:QueueServiceUri"];
         if (!Uri.TryCreate(serviceUri, UriKind.Absolute, out var uri))
             throw new InvalidOperationException("Azure:QueueServiceUri must be configured when Azure storage is enabled.");
-        var queueName = configuration["Azure:QueueName"] ?? "hqmp-processing";
-        var queue = new QueueServiceClient(uri, credential).GetQueueClient(queueName);
+        var queue = new QueueServiceClient(uri, credential).GetQueueClient(ProcessingQueueName);
         await queue.CreateIfNotExistsAsync(cancellationToken: cancellationToken);
         var payload = JsonSerializer.Serialize(new { JobId = jobId, BlobPath = blobPath, SubmittedAt = DateTimeOffset.UtcNow, CorrelationId = correlationId });
         await queue.SendMessageAsync(Convert.ToBase64String(Encoding.UTF8.GetBytes(payload)), cancellationToken);
@@ -73,11 +74,8 @@ public sealed class LocalBlobStorageAdapter(IConfiguration configuration) : IBlo
     }
 }
 
-public sealed class LocalProcessingQueueAdapter : IProcessingQueue
+public sealed class LocalProcessingQueueAdapter(IQuestionJobProcessor jobProcessor) : IProcessingQueue
 {
-    public Task PublishAsync(Guid jobId, string blobPath, string correlationId, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        return Task.CompletedTask;
-    }
+    public Task PublishAsync(Guid jobId, string blobPath, string correlationId, CancellationToken cancellationToken) =>
+        jobProcessor.ProcessAsync(jobId, cancellationToken);
 }

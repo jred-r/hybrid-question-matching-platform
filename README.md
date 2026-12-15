@@ -8,7 +8,7 @@ Production-oriented portfolio platform for extracting, retrieving, ranking, revi
 - ASP.NET Core 10 clean solution
 - SQLite locally or Azure SQL, with Dapper
 - Structured Serilog logging
-- Swagger/OpenAPI
+- Built-in OpenAPI
 - Azure-ready service boundaries
 
 ## Run locally
@@ -25,11 +25,11 @@ npm install
 npm run dev
 ```
 
-The Vite development server proxies `/api` to `http://localhost:5079`. Change the proxy if your API uses another port.
+The Vite development server proxies `/api` to `http://localhost:5157`, matching the API's HTTP launch profile.
 
 ## Core flow
 
-PDF upload -> matching job -> extracted questions -> normalized retrieval -> exact/fuzzy/semantic strategies -> configurable ensemble -> confidence category -> decision record -> human-review queue.
+PDF upload -> matching job -> extracted questions -> normalized retrieval -> exact/fuzzy/semantic strategies -> weighted ensemble -> confidence category -> decision record -> human-review queue.
 
 ## API
 
@@ -42,13 +42,11 @@ PDF upload -> matching job -> extracted questions -> normalized retrieval -> exa
 - `GET/POST /api/v1/evaluation`
 - `GET /api/v1/analytics`
 
-## Architecture decisions
-
-See `docs/adr/`.
+Document upload and job data require the configured Admin policy. Evaluation and experiment execution return `501 Not Implemented` until a labeled benchmark dataset and configurable weights are available; the API does not report placeholder metrics.
 
 ## Cloud deployment
 
-The local implementation provides replaceable abstractions for retrieval, semantic scoring, normalization, storage, and matching. Azure Blob, Queue, Functions, Application Insights, Pinecone, and Entra ID integrations are represented in configuration and architecture boundaries and can be substituted through dependency injection.
+The local implementation provides replaceable abstractions for retrieval, semantic scoring, normalization, storage, and matching. Azure Blob, Queue, Functions, Application Insights, and Entra ID integrations use managed identity where supported. The current matcher uses local token-based similarity; Pinecone retrieval and judge-based evaluation are not implemented.
 
 Azure SQL, Blob Storage, and Queue Storage use managed identity / `DefaultAzureCredential`; no Azure storage key or SQL password is needed.
 
@@ -58,7 +56,6 @@ Configure these App Service settings:
 - `Azure__BlobServiceUri`: `https://<storage-account>.blob.core.windows.net`
 - `Azure__QueueServiceUri`: `https://<storage-account>.queue.core.windows.net`
 - `Azure__BlobContainer`: `hqmp`
-- `Azure__QueueName`: `hqmp-processing`
 - `Azure__ManagedIdentityClientId`: optional; only for a user-assigned managed identity
 
 Enable the App Service system-assigned identity, or attach a user-assigned identity. Grant that identity the Azure SQL database roles it needs plus `Storage Blob Data Contributor` and `Storage Queue Data Contributor`. The app uses Azure SQL's `Active Directory Managed Identity` authentication mode. For local API development, leave `Database__AzureSqlConnection` empty and `Azure__BlobServiceUri`/`Azure__QueueServiceUri` empty; SQLite and local storage are used. `DefaultAzureCredential` can use Azure CLI or Visual Studio login locally.

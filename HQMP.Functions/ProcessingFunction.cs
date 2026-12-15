@@ -1,24 +1,25 @@
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Extensions.Logging;
+using HQMP.Application;
 using System.Text.Json;
 
 namespace HQMP.Functions;
 
-public sealed class ProcessingFunction(ILogger<ProcessingFunction> logger)
+public sealed class ProcessingFunction(
+    IQuestionJobProcessor jobProcessor,
+    ILogger<ProcessingFunction> logger)
 {
     [Function("ProcessQuestionJob")]
-    public void Run([QueueTrigger("hqmp-processing", Connection = "AzureWebJobsStorage")] string message)
+    public async Task Run(
+        [QueueTrigger("hqmp-processing", Connection = "AzureWebJobsStorage")] string message,
+        FunctionContext context)
     {
         using var document = JsonDocument.Parse(message);
-        var root = document.RootElement;
-        var jobId = root.GetProperty("JobId").GetGuid();
-        var blobPath = root.GetProperty("BlobPath").GetString();
-        var correlationId = root.GetProperty("CorrelationId").GetString();
+        if (!document.RootElement.TryGetProperty("JobId", out var jobIdValue) ||
+            !jobIdValue.TryGetGuid(out var jobId))
+            throw new JsonException("Queue message does not contain a valid JobId.");
 
-        logger.LogInformation(
-            "Processing job {JobId} at {BlobPath} with correlation {CorrelationId}",
-            jobId,
-            blobPath,
-            correlationId);
+        logger.LogInformation("Processing matching job {JobId}", jobId);
+        await jobProcessor.ProcessAsync(jobId, context.CancellationToken);
     }
 }

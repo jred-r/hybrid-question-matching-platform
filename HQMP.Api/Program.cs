@@ -64,9 +64,7 @@ builder.Services.AddScoped<ICandidateRetriever, SqliteCandidateRetriever>();
 builder.Services.AddScoped<ISemanticScoringProvider, LocalSemanticScoringProvider>();
 builder.Services.AddScoped<IMatchingEngine, EnsembleMatchingEngine>();
 builder.Services.AddScoped<IQuestionExtractor, PdfQuestionExtractor>();
-builder.Services.AddHttpClient<HttpPineconeRetriever>();
-builder.Services.AddScoped<IPineconeRetriever, HttpPineconeRetriever>();
-builder.Services.AddScoped<IJudgeProvider, MockJudgeProvider>();
+builder.Services.AddScoped<IQuestionJobProcessor, QuestionJobProcessor>();
 var blobServiceUri = builder.Configuration["Azure:BlobServiceUri"];
 var queueServiceUri = builder.Configuration["Azure:QueueServiceUri"];
 if (string.IsNullOrWhiteSpace(blobServiceUri) != string.IsNullOrWhiteSpace(queueServiceUri))

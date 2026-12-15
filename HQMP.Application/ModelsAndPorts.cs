@@ -34,7 +34,7 @@ public interface IMatchingEngine
 
 public interface IQuestionExtractor
 {
-    Task<IReadOnlyList<string>> ExtractAsync(Stream document, string fileName, CancellationToken cancellationToken);
+    Task<IReadOnlyList<string>> ExtractAsync(Stream document, CancellationToken cancellationToken);
 }
 
 public interface IBlobStorage
@@ -48,14 +48,9 @@ public interface IProcessingQueue
     Task PublishAsync(Guid jobId, string blobPath, string correlationId, CancellationToken cancellationToken);
 }
 
-public interface IPineconeRetriever
+public interface IQuestionJobProcessor
 {
-    Task<IReadOnlyList<Question>> RetrieveAsync(string text, int topK, CancellationToken cancellationToken);
-}
-
-public interface IJudgeProvider
-{
-    Task<string> JudgeAsync(string question, string candidate, CancellationToken cancellationToken);
+    Task ProcessAsync(Guid jobId, CancellationToken cancellationToken);
 }
 
 public interface IPlatformRepository

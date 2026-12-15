@@ -6,7 +6,11 @@ namespace HQMP.Infrastructure;
 
 public sealed class PdfQuestionExtractor : IQuestionExtractor
 {
-    public async Task<IReadOnlyList<string>> ExtractAsync(Stream document, string fileName, CancellationToken cancellationToken)
+    private static readonly Regex QuestionPrompt = new(
+        @"^(?:who|what|when|where|why|which|how|is|are|can|could|does|do|did|will|would|should|has|have)\b",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    public async Task<IReadOnlyList<string>> ExtractAsync(Stream document, CancellationToken cancellationToken)
     {
         await Task.Yield();
         cancellationToken.ThrowIfCancellationRequested();
@@ -17,19 +21,10 @@ public sealed class PdfQuestionExtractor : IQuestionExtractor
             .Select(line => line.Trim())
             .ToList();
 
-        var questions = lines
+        return lines
             .Select(line => Regex.Replace(line, @"^\s*(?:\d+[\.\)]|\([a-zA-Z0-9]+\))\s*", string.Empty).Trim())
-            .Where(line => line.Length >= 8)
-            .Select(line => line.EndsWith('?') ? line : line + "?")
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Take(500)
-            .ToList();
-
-        if (questions.Count > 0) return questions;
-
-        var text = string.Join(" ", lines);
-        return Regex.Matches(text, @"[^.!?]{8,}\?", RegexOptions.Multiline)
-            .Select(match => match.Value.Trim())
+            .Where(line => line.Length >= 8 && (line.EndsWith('?') || QuestionPrompt.IsMatch(line)))
+            .Select(line => line.EndsWith('?') ? line : line.TrimEnd('.', '!', ' ') + "?")
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Take(500)
             .ToList();
