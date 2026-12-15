@@ -12,3 +12,4 @@ dist/
 coverage/
 TestResults/
 HQMP.Functions/local.settings.json
+docs/PROJECT_STATUS.md

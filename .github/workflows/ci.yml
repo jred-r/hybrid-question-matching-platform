@@ -3,7 +3,7 @@ name: Pull Request CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [master]
 
 jobs:
   validate:
@@ -21,6 +21,8 @@ jobs:
       - run: dotnet restore HybridQuestionMatchingPlatform.slnx
       - run: dotnet build HybridQuestionMatchingPlatform.slnx --no-restore
       - run: dotnet test HybridQuestionMatchingPlatform.slnx --no-build --collect:"XPlat Code Coverage"
+      - name: Validate Bicep templates
+        run: az bicep build --file infra/main.bicep
       - working-directory: web
         run: npm ci
       - working-directory: web
