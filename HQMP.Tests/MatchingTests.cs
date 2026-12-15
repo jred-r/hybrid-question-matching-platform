@@ -1,7 +1,6 @@
 using HQMP.Application;
+using HQMP.Domain;
 using HQMP.Infrastructure;
-using Microsoft.Data.Sqlite;
-using Microsoft.EntityFrameworkCore;
 
 namespace HQMP.Tests;
 
@@ -17,22 +16,13 @@ public sealed class MatchingTests
     [Fact]
     public async Task ExactQuestion_ReturnsVeryHighConfidence()
     {
-        await using var connection = new SqliteConnection("DataSource=:memory:");
-        await connection.OpenAsync();
-        var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options;
-        await using var db = new AppDbContext(options);
-        await db.Database.EnsureCreatedAsync();
-        db.Questions.Add(new HQMP.Domain.Question
-        {
-            Text = "What is encryption?",
-            NormalizedText = "what is encryption"
-        });
-        await db.SaveChangesAsync();
-
         var engine = new EnsembleMatchingEngine(
             new QuestionNormalizer(),
-            new SqliteCandidateRetriever(db),
+            new StubRetriever([
+                new Question { Text = "What is encryption?", NormalizedText = "what is encryption" }
+            ]),
             new LocalSemanticScoringProvider());
+
         var result = await engine.MatchAsync(new MatchRequest("What is encryption?"), default);
 
         Assert.Equal("Very High", result.Confidence);
@@ -43,16 +33,20 @@ public sealed class MatchingTests
     [Fact]
     public async Task UnknownQuestion_ReturnsNeedsReview()
     {
-        await using var connection = new SqliteConnection("DataSource=:memory:");
-        await connection.OpenAsync();
-        var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options;
-        await using var db = new AppDbContext(options);
-        await db.Database.EnsureCreatedAsync();
+        var engine = new EnsembleMatchingEngine(
+            new QuestionNormalizer(),
+            new StubRetriever([]),
+            new LocalSemanticScoringProvider());
 
-        var engine = new EnsembleMatchingEngine(new QuestionNormalizer(), new SqliteCandidateRetriever(db), new LocalSemanticScoringProvider());
         var result = await engine.MatchAsync(new MatchRequest("No repository question"), default);
 
         Assert.Equal("Needs Review", result.Confidence);
         Assert.Null(result.RepositoryQuestionId);
+    }
+
+    private sealed class StubRetriever(IReadOnlyList<Question> questions) : ICandidateRetriever
+    {
+        public Task<IReadOnlyList<Question>> RetrieveAsync(string normalizedText, CancellationToken cancellationToken) =>
+            Task.FromResult(questions);
     }
 }

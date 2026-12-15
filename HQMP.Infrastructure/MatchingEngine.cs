@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Text.Json;
 using HQMP.Application;
 using HQMP.Domain;
-using Microsoft.EntityFrameworkCore;
 
 namespace HQMP.Infrastructure;
 
@@ -19,24 +18,11 @@ public sealed class LocalSemanticScoringProvider : ISemanticScoringProvider
     }
 }
 
-public sealed class SqliteCandidateRetriever(AppDbContext db) : ICandidateRetriever
+public sealed class SqliteCandidateRetriever(IPlatformRepository repository) : ICandidateRetriever
 {
     public async Task<IReadOnlyList<Question>> RetrieveAsync(string normalizedText, CancellationToken cancellationToken)
     {
-        var exact = await db.Questions
-            .Where(x => x.NormalizedText == normalizedText)
-            .Take(5)
-            .ToListAsync(cancellationToken);
-        if (exact.Count > 0) return exact;
-
-        var words = normalizedText.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(5).ToArray();
-        var candidates = await db.Questions.AsNoTracking().Take(100).ToListAsync(cancellationToken);
-        return candidates
-            .Select(q => (Question: q, Score: words.Count(w => q.NormalizedText.Contains(w, StringComparison.Ordinal))))
-            .OrderByDescending(x => x.Score)
-            .Take(5)
-            .Select(x => x.Question)
-            .ToList();
+        return await repository.GetCandidateQuestionsAsync(normalizedText, cancellationToken);
     }
 }
 

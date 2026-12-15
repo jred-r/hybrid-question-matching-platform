@@ -6,7 +6,7 @@ Production-oriented portfolio platform for extracting, retrieving, ranking, revi
 
 - React 19 + Vite + Material UI
 - ASP.NET Core 10 clean solution
-- SQLite and Entity Framework Core
+- SQLite locally or Azure SQL, with Dapper
 - Structured Serilog logging
 - Swagger/OpenAPI
 - Azure-ready service boundaries

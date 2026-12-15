@@ -1,0 +1,35 @@
+@baseUrl = http://127.0.0.1:5079
+
+### Health
+GET {{baseUrl}}/api/v1/health
+
+### Questions
+GET {{baseUrl}}/api/v1/questions?page=1&pageSize=20
+
+### Create question
+POST {{baseUrl}}/api/v1/questions
+Content-Type: application/json
+
+{
+  "text": "What protects data in transit?",
+  "category": "Security"
+}
+
+### Upload PDF
+POST {{baseUrl}}/api/v1/jobs
+Content-Type: multipart/form-data
+
+### Jobs
+GET {{baseUrl}}/api/v1/jobs
+
+### Review queue
+GET {{baseUrl}}/api/v1/review
+
+### Evaluations
+GET {{baseUrl}}/api/v1/evaluation
+
+### Experiments
+GET {{baseUrl}}/api/v1/experiments
+
+### Analytics
+GET {{baseUrl}}/api/v1/analytics

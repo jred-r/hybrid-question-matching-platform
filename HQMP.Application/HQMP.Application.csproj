@@ -10,4 +10,9 @@
     <ProjectReference Include="..\HQMP.Domain\HQMP.Domain.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <PackageReference Include="FluentValidation" Version="12.2.0" />
+    <PackageReference Include="MediatR" Version="15.0.0" />
+  </ItemGroup>
+
 </Project>

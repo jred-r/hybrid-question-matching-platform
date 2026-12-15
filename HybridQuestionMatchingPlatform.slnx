@@ -2,6 +2,7 @@
   <Project Path="HQMP.Api/HQMP.Api.csproj" />
   <Project Path="HQMP.Application/HQMP.Application.csproj" />
   <Project Path="HQMP.Domain/HQMP.Domain.csproj" />
+  <Project Path="HQMP.Functions/HQMP.Functions.csproj" />
   <Project Path="HQMP.Infrastructure/HQMP.Infrastructure.csproj" />
   <Project Path="HQMP.Tests/HQMP.Tests.csproj" />
 </Solution>

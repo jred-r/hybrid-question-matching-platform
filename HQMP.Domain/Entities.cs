@@ -57,3 +57,68 @@ public sealed class EvaluationRun
     public double MeanReciprocalRank { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
+
+public sealed class GoldDataset
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public required string Name { get; set; }
+    public required string Version { get; set; }
+    public string BlobPath { get; set; } = string.Empty;
+    public int ItemCount { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class Experiment
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public required string Name { get; set; }
+    public required string WeightConfigurationJson { get; set; }
+    public string Status { get; set; } = "Draft";
+    public double? F1 { get; set; }
+    public double? Recall { get; set; }
+    public double? Precision { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class ExperimentResult
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid ExperimentId { get; set; }
+    public required string DatasetVersion { get; set; }
+    public double MetricValue { get; set; }
+    public required string MetricName { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class PlatformSetting
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public required string Key { get; set; }
+    public required string Value { get; set; }
+    public int Version { get; set; } = 1;
+    public DateTimeOffset ChangedAt { get; set; } = DateTimeOffset.UtcNow;
+    public string? ChangedBy { get; set; }
+}
+
+public sealed class AuditLog
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public required string Actor { get; set; }
+    public required string Action { get; set; }
+    public required string ResourceType { get; set; }
+    public string? ResourceId { get; set; }
+    public string DetailsJson { get; set; } = "{}";
+    public string CorrelationId { get; set; } = Guid.NewGuid().ToString("N");
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class DriftSnapshot
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public double AverageConfidence { get; set; }
+    public double ReviewRate { get; set; }
+    public double OverrideRate { get; set; }
+    public double AverageLatencyMs { get; set; }
+    public string Status { get; set; } = "Normal";
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
