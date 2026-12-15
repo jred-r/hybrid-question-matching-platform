@@ -1,0 +1,29 @@
+name: Pull Request CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: dotnet restore HybridQuestionMatchingPlatform.slnx
+      - run: dotnet build HybridQuestionMatchingPlatform.slnx --no-restore
+      - run: dotnet test HybridQuestionMatchingPlatform.slnx --no-build --collect:"XPlat Code Coverage"
+      - working-directory: web
+        run: npm ci
+      - working-directory: web
+        run: npm run lint
+      - working-directory: web
+        run: npm run build
