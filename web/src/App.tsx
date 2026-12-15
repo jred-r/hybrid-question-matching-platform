@@ -1,134 +1,139 @@
-import { useState } from 'react'
-import {
-  AppBar, Box, Button, Card, CardContent, Chip, Container, CssBaseline,
-  Drawer, List, ListItemButton, ListItemIcon, ListItemText, Stack,
-  Toolbar, Typography, TextField, LinearProgress, Alert
-} from '@mui/material'
-import DashboardIcon from '@mui/icons-material/Dashboard'
-import UploadIcon from '@mui/icons-material/Upload'
-import QueueIcon from '@mui/icons-material/FactCheck'
-import ScienceIcon from '@mui/icons-material/Science'
-import StorageIcon from '@mui/icons-material/Storage'
-import axios from 'axios'
+import { useEffect, useState } from 'react'
+import { Alert, Box, Container, CssBaseline } from '@mui/material'
+import { PageHeading } from './components/PageHeading'
+import { Sidebar } from './components/Sidebar'
+import { TopBar } from './components/TopBar'
+import { EvaluationsPage } from './features/evaluations/EvaluationsPage'
+import { OverviewPage } from './features/overview/OverviewPage'
+import { RepositoryPage } from './features/repository/RepositoryPage'
+import { ReviewQueuePage } from './features/review/ReviewQueuePage'
+import { UploadPage } from './features/upload/UploadPage'
+import { useDashboardData } from './hooks/useDashboardData'
+import { useDocumentUpload } from './hooks/useDocumentUpload'
+import { useEntraAuth } from './hooks/useEntraAuth'
+import { useReviewQueue } from './hooks/useReviewQueue'
+import { getErrorMessage } from './utils/getErrorMessage'
+import type { Notice, Page } from './types/platform'
 import './App.css'
 
-const drawerWidth = 220
-
-const navigation = [
-  { label: 'Dashboard', icon: <DashboardIcon /> },
-  { label: 'Upload', icon: <UploadIcon /> },
-  { label: 'Repository', icon: <StorageIcon /> },
-  { label: 'Review Queue', icon: <QueueIcon /> },
-  { label: 'Evaluations', icon: <ScienceIcon /> },
-]
-
 function App() {
-  const [page, setPage] = useState('Dashboard')
-  const [file, setFile] = useState<File | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [notice, setNotice] = useState('')
+  const [page, setPage] = useState<Page>('Overview')
+  const [mobileOpen, setMobileOpen] = useState(false)
+  const [notice, setNotice] = useState<Notice>(null)
+  const dashboard = useDashboardData()
+  const auth = useEntraAuth()
+  const upload = useDocumentUpload(auth.getAccessToken)
+  const reviews = useReviewQueue(auth.getAccessToken)
+  const refreshReviewQueue = reviews.refresh
 
-  const upload = async () => {
-    if (!file) return
-    setBusy(true)
-    setNotice('')
-    const form = new FormData()
-    form.append('file', file)
+  useEffect(() => {
+    if (page === 'Review Queue' && auth.isAuthenticated)
+      void refreshReviewQueue()
+  }, [auth.isAuthenticated, page, refreshReviewQueue])
+
+  const navigate = (nextPage: Page) => {
+    setPage(nextPage)
+    setMobileOpen(false)
+    setNotice(null)
+  }
+
+  const signIn = async () => {
     try {
-      const response = await axios.post('/api/v1/jobs', form)
-      setNotice(`Job ${response.data.id} completed. ${response.data.extractedQuestionCount} questions processed.`)
-    } catch {
-      setNotice('Upload failed. Confirm the API is running.')
-    } finally {
-      setBusy(false)
+      await auth.signIn()
+      setNotice({ message: 'Signed in. Admin access is required for protected operations.', severity: 'success' })
+    } catch (error) {
+      setNotice({ message: getErrorMessage(error), severity: 'error' })
+    }
+  }
+
+  const signOut = async () => {
+    try {
+      await auth.signOut()
+      setNotice({ message: 'You are signed out.', severity: 'info' })
+    } catch (error) {
+      setNotice({ message: getErrorMessage(error), severity: 'error' })
+    }
+  }
+
+  const submitUpload = async () => {
+    try {
+      const job = await upload.submit()
+      setNotice({ message: `Job ${job.id} is ${job.status}.`, severity: 'success' })
+    } catch (error) {
+      setNotice({ message: getErrorMessage(error), severity: 'error' })
+    }
+  }
+
+  const decideReview = async (id: string, status: 'Approved' | 'Rejected') => {
+    try {
+      await reviews.decide(id, status)
+      setNotice({ message: `Review marked ${status.toLowerCase()}.`, severity: 'success' })
+    } catch (error) {
+      setNotice({ message: getErrorMessage(error), severity: 'error' })
     }
   }
 
   return (
-    <Box sx={{ display: 'flex', minHeight: '100vh', bgcolor: '#f4f7fb' }}>
+    <Box className="app-shell">
       <CssBaseline />
-      <Drawer variant="permanent" sx={{ width: drawerWidth, '& .MuiDrawer-paper': { width: drawerWidth, boxSizing: 'border-box' } }}>
-        <Toolbar>
-          <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>HQMP</Typography>
-        </Toolbar>
-        <List>
-          {navigation.map(item => (
-            <ListItemButton key={item.label} selected={page === item.label} onClick={() => setPage(item.label)}>
-              <ListItemIcon>{item.icon}</ListItemIcon>
-              <ListItemText primary={item.label} />
-            </ListItemButton>
-          ))}
-        </List>
-      </Drawer>
-      <Box component="main" sx={{ flexGrow: 1 }}>
-        <AppBar position="static" elevation={0} color="inherit">
-          <Toolbar>
-            <Typography variant="h6" sx={{ flexGrow: 1, fontWeight: 700 }}>{page}</Typography>
-            <Chip label="Local / Development" color="success" size="small" />
-          </Toolbar>
-        </AppBar>
-        <Container maxWidth="lg" sx={{ py: 4 }}>
-          {page === 'Dashboard' && (
-            <Stack spacing={3}>
-              <Typography variant="h4" sx={{ fontWeight: 800 }}>Question Matching Operations</Typography>
-              <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
-                {[
-                  ['Jobs', 'Processing'],
-                  ['Matching', 'Hybrid ensemble'],
-                  ['Governance', 'Immutable decisions'],
-                  ['Evaluation', 'Quality metrics'],
-                ].map(([title, value]) => (
-                  <Card key={title} sx={{ flex: 1 }}>
-                    <CardContent>
-                      <Typography color="text.secondary">{title}</Typography>
-                      <Typography variant="h6">{value}</Typography>
-                    </CardContent>
-                  </Card>
-                ))}
-              </Stack>
-              <Card>
-                <CardContent>
-                  <Typography variant="h6" gutterBottom>System status</Typography>
-                  <Chip label="API Healthy" color="success" />
-                  <Chip label="SQLite Ready" sx={{ ml: 1 }} />
-                  <Chip label="Local Matching" sx={{ ml: 1 }} />
-                </CardContent>
-              </Card>
-            </Stack>
+      <Sidebar
+        apiStatus={dashboard.apiStatus}
+        mobileOpen={mobileOpen}
+        onMobileClose={() => setMobileOpen(false)}
+        onNavigate={navigate}
+        page={page}
+        reviewCount={dashboard.analytics?.review ?? 0}
+      />
+      <Box className="app-main">
+        <TopBar
+          accountName={auth.accountName}
+          isAuthenticated={auth.isAuthenticated}
+          onMenu={() => setMobileOpen(true)}
+          onSignIn={() => void signIn()}
+          onSignOut={() => void signOut()}
+          page={page}
+        />
+        <Container maxWidth="xl" className="page-container">
+          {notice && (
+            <Alert severity={notice.severity} onClose={() => setNotice(null)} className="page-alert">
+              {notice.message}
+            </Alert>
           )}
+          <PageHeading page={page} onNewUpload={() => navigate('Upload')} />
 
+          {page === 'Overview' && (
+            <OverviewPage
+              analytics={dashboard.analytics}
+              apiStatus={dashboard.apiStatus}
+              onNavigate={navigate}
+              questionTotal={dashboard.questionTotal}
+              questions={dashboard.questions}
+            />
+          )}
           {page === 'Upload' && (
-            <Card>
-              <CardContent>
-                <Typography variant="h5" gutterBottom>Upload PDF</Typography>
-                <Typography color="text.secondary" sx={{ mb: 3 }}>
-                  Submit a PDF for question extraction and hybrid matching.
-                </Typography>
-                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ alignItems: { sm: 'center' } }}>
-                  <Button variant="outlined" component="label">
-                    Choose PDF
-                    <input hidden type="file" accept=".pdf,application/pdf" onChange={event => setFile(event.target.files?.[0] ?? null)} />
-                  </Button>
-                  <Typography>{file?.name ?? 'No file selected'}</Typography>
-                  <Button variant="contained" disabled={!file || busy} onClick={upload}>Process</Button>
-                </Stack>
-                {busy && <LinearProgress sx={{ mt: 3 }} />}
-                {notice && <Alert sx={{ mt: 3 }} severity={notice.includes('failed') ? 'error' : 'success'}>{notice}</Alert>}
-              </CardContent>
-            </Card>
+            <UploadPage
+              file={upload.file}
+              isAuthenticated={auth.isAuthenticated}
+              isSubmitting={upload.isSubmitting}
+              onFileChange={upload.setFile}
+              onNotice={setNotice}
+              onSignIn={() => void signIn()}
+              onSubmit={() => void submitUpload()}
+            />
           )}
-
-          {page !== 'Dashboard' && page !== 'Upload' && (
-            <Card>
-              <CardContent>
-                <Typography variant="h5" gutterBottom>{page}</Typography>
-                <Typography color="text.secondary">
-                  Enterprise administration view. API endpoints are available under <code>/swagger</code>.
-                </Typography>
-                <TextField fullWidth sx={{ mt: 3 }} label="Search" placeholder={`Search ${page.toLowerCase()}`} />
-              </CardContent>
-            </Card>
+          {page === 'Repository' && <RepositoryPage questions={dashboard.questions} />}
+          {page === 'Review Queue' && (
+            <ReviewQueuePage
+              error={reviews.error}
+              isAuthenticated={auth.isAuthenticated}
+              isLoading={reviews.isLoading}
+              items={reviews.items}
+              onDecision={(id, status) => void decideReview(id, status)}
+              onRefresh={() => void reviews.refresh()}
+              onSignIn={() => void signIn()}
+            />
           )}
+          {page === 'Evaluations' && <EvaluationsPage onNavigate={navigate} />}
         </Container>
       </Box>
     </Box>
